@@ -28,11 +28,12 @@ namespace RegexCrafter
         private int _currencyPlaceIdx;
         private int _currentCraftIndex;
         private SyncTask<bool> _currentOperation;
+        private bool _startKeyWasDown;
         public CancellationTokenSource Cts;
         public Stash Stash { get; set; }
         public Scripts Scripts { get; set; }
         public Wait Wait { get; set; }
-        public IInput Input { get; set; }
+        public InputSimulator Input { get; private set; }
         public PlayerInventory PlayerInventory { get; set; }
         public MousePosition MousePositionCrafting { get; private set; }
 
@@ -67,7 +68,7 @@ namespace RegexCrafter
             PlayerInventory = new PlayerInventory(this);
             MousePositionCrafting = new MousePosition(this);
             Scripts = new Scripts(this);
-            Input = new InputWithHumanizer(this);
+            Input = new InputSimulator(this);
             ElementHelper.Init(GameController.Game.IngameState.IngameUi.Cursor, Input, Wait);
             _craftPlaceIdx = (int)Settings.CraftPlace;
             _currencyPlaceIdx = (int)Settings.CurrencyPlace;
@@ -159,24 +160,36 @@ namespace RegexCrafter
 
             if (_currentOperation != null)
             {
-                GlobalLog.Debug("Craft is running...", LogName);
-                _ = TaskUtils.RunOrRestart(ref _currentOperation, () => null);
+                try
+                {
+                    _ = TaskUtils.RunOrRestart(ref _currentOperation, () => null);
+                }
+                catch (OperationCanceledException)
+                {
+                    CancelCraft();
+                }
+                catch (Exception e)
+                {
+                    GlobalLog.Error($"Craft crashed: {e.Message}", LogName);
+                    CancelCraft();
+                }
+
+                if (_currentOperation == null)
+                {
+                    Cts = null;
+                }
             }
 
-            if (Cts is { Token.IsCancellationRequested: false })
+            if (Cts is { Token.IsCancellationRequested: false } &&
+                ((!Stash.IsVisible && !PlayerInventory.IsVisible) ||
+                 ExileCore.Input.IsKeyDown(Settings.StopCraftHotKey.Value.Key)))
             {
-                if (!Stash.IsVisible && !PlayerInventory.IsVisible)
-                {
-                    CancelCraft();
-                }
-
-                if (ExileCore.Input.IsKeyDown(Settings.StopCraftHotKey.Value.Key))
-                {
-                    CancelCraft();
-                }
+                CancelCraft();
             }
 
-            if (ExileCore.Input.IsKeyDown(Settings.StartCraftHotKey.Value.Key) && _currentOperation == null)
+            // Start on key press, not while the key is held, so a long press doesn't restart the craft.
+            var startDown = ExileCore.Input.IsKeyDown(Settings.StartCraftHotKey.Value.Key);
+            if (startDown && !_startKeyWasDown && _currentOperation == null && _craftList.Count != 0)
             {
                 Cts = new CancellationTokenSource();
                 try
@@ -186,26 +199,22 @@ namespace RegexCrafter
                 catch (Exception e)
                 {
                     GlobalLog.Error(e.Message, LogName);
-                }
-                finally
-                {
-                    Input.CleanKeys();
-                    Clipboard.Instance?.Dispose();
+                    CancelCraft();
                 }
             }
+
+            _startKeyWasDown = startDown;
         }
 
         private void CancelCraft()
         {
             GlobalLog.Debug("Craft is canceled.", LogName);
             Cts?.Cancel();
-            Input.CleanKeys();
+            // The aborted task never reaches its finally block, so clean up here.
+            Input.ReleaseAll();
             try
             {
                 Clipboard.Instance?.Dispose();
-            }
-            catch (ObjectDisposedException)
-            {
             }
             catch (Exception e)
             {

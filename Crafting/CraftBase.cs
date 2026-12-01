@@ -1,4 +1,4 @@
-using ExileCore.Shared;
+﻿using ExileCore.Shared;
 using ImGuiNET;
 using Newtonsoft.Json;
 using RegexCrafter.Enums;
@@ -6,6 +6,7 @@ using RegexCrafter.Helpers;
 using RegexCrafter.Interface;
 using RegexCrafter.Models;
 using RegexCrafter.Places;
+using RegexCrafter.Services;
 using SharpDX;
 using System;
 using System.Collections.Generic;
@@ -29,7 +30,6 @@ namespace RegexCrafter.Crafting
         private readonly List<TState> _stateList;
         private string _importExportText = string.Empty;
         private int _stateIndex;
-        private
 
         protected CraftBase(RegexCrafter core)
         {
@@ -49,7 +49,6 @@ namespace RegexCrafter.Crafting
         protected ICurrencyPlace CurrencyPlace => _core.CurrencyPlace;
         private ICraftingPlace CraftingPlace => _core.CraftingPlace;
         private string PathFileState => Path.Combine(_core.ConfigDirectory, Name);
-        public CancellationToken CancellationToken => _core.Cts.Token;
 
 
         public abstract string Name { get; }
@@ -105,9 +104,11 @@ namespace RegexCrafter.Crafting
             }
 
             ImGui.SameLine();
-            if (ImGui.Button("Remove"))
+            if (ImGui.Button("Remove") && _stateIndex >= 0 && _stateIndex < _stateList.Count)
             {
                 _stateList.RemoveAt(_stateIndex);
+                _stateIndex = Math.Clamp(_stateIndex, 0, Math.Max(0, _stateList.Count - 1));
+                UpdateFileState();
             }
 
             var nameTemp = CurrentState.Recipe.Name;
@@ -144,105 +145,153 @@ namespace RegexCrafter.Crafting
             BeforeStart();
             if (!PreCraftCheck())
             {
-                GlobalLog.Debug("PreCraftCheck failed. Crafting stopped.", LogName);
                 return false;
             }
+
             var (success, items) = await CraftingPlace.GetItemsAsync();
-            GlobalLog.Debug($"GetItemsAsync result: success={success}, items.Count={items?.Count ?? 0}", LogName);
-            if (!success && items.Count == 0)
+            if (!success || items == null || items.Count == 0)
             {
-                GlobalLog.Debug("GetItemsAsync failed and returned 0 items. Crafting stopped.", LogName);
-                return false;
-            }
-            
-            if (items == null || items.Count == 0)
-            {
-                GlobalLog.Debug("No items found to craft. Crafting stopped.", LogName);
+                GlobalLog.Error("No items found to craft.", LogName);
                 return false;
             }
 
-            // index skipp
-            var idxSkip = new HashSet<int>(items.Count);
-
-            List<string> onlyUseOneTimeCurrencies = [];
-            while (items.Count != InvalidItemsRects.Count + DoneRenderRects.Count)
+            var resolved = new HashSet<int>(items.Count);
+            var usedOneTime = new HashSet<string>();
+            try
             {
-                foreach (var step in CurrentState.Recipe.CraftSteps)
+                while (resolved.Count < items.Count)
                 {
-                    if (step.IsOneTimeUse && !onlyUseOneTimeCurrencies.Contains(step.Currency))
-                    {
-                        onlyUseOneTimeCurrencies.Add(step.Currency);
-                    }
-                    else if (step.IsOneTimeUse && onlyUseOneTimeCurrencies.Contains(step.Currency))
-                    {
-                        continue;
-                    }
+                    // Items that got at least one click in this pass. An item nobody clicked is stuck: no step applies to it.
+                    var progressed = new HashSet<int>();
 
-                    ct.ThrowIfCancellationRequested();
-
-                    if (!await Scripts.TakeCurrencyForUse(step.Currency, true, ct))
+                    foreach (var step in CurrentState.Recipe.CraftSteps)
                     {
-                        return false;
-                    }
-
-                    for (var i = 0; i < items.Count; i++)
-                    {
-                        if (idxSkip.Contains(i)) continue;
-                        if (!await Scripts.ClickUntilCondition(items[i].ClickRect, clipboardText =>
+                        ct.ThrowIfCancellationRequested();
+                        if (step.IsOneTimeUse && !usedOneTime.Add(step.Currency))
                         {
-                            if (!CurrentState.Recipe.IsBaseUseCondition(clipboardText))
-                            {
-                                InvalidItemsRects.Add(items[i].ClickRect);
-                                idxSkip.Add(i);
-                                return CraftingAction.Skip;
-                            }
-                            if (CurrentState.Recipe.IsMainCondition(clipboardText))
-                            {
-                                DoneRenderRects.Add(items[i].ClickRect);
-                                idxSkip.Add(i);
-                                return CraftingAction.Complete;
-                            }
+                            continue;
+                        }
 
-                            if (!step.IsUseCondition(clipboardText))
-                            {
-                                return CraftingAction.Skip;
-                            }
-
-                            if (step.IsStopUseCondition(clipboardText))
-                            {
-                                return CraftingAction.Complete;
-                            }
-
-                            return CraftingAction.Continue;
-                        }, 5000, ct))
+                        if (!await Scripts.TakeCurrencyForUse(step.Currency, false, ct))
                         {
                             return false;
                         }
 
+                        // Currency may live in another stash tab, switch back to the items before holding Shift.
+                        if (!await CraftingPlace.PrepareCraftingPlace())
+                        {
+                            GlobalLog.Error("Failed to prepare crafting place.", LogName);
+                            return false;
+                        }
+
+                        if (!await Scripts.HoldShift(ct))
+                        {
+                            return false;
+                        }
+
+                        for (var i = 0; i < items.Count; i++)
+                        {
+                            if (resolved.Contains(i)) continue;
+
+                            var idx = i;
+                            var result = await Scripts.ClickUntilCondition(items[idx].ClickRect,
+                                text => Evaluate(step, text, idx, items[idx].ClickRect, resolved, progressed), 5000, ct);
+
+                            if (result == ClickResult.Failed)
+                            {
+                                return false;
+                            }
+
+                            if (result == ClickResult.ItemUnchanged)
+                            {
+                                MarkInvalid(idx, items[idx].ClickRect, resolved);
+                            }
+                        }
+
+                        Scripts.ClearInput();
                     }
-                    Scripts.ClearInput();
 
+                    for (var i = 0; i < items.Count; i++)
+                    {
+                        if (!resolved.Contains(i) && !progressed.Contains(i))
+                        {
+                            GlobalLog.Error($"No craft step applies to item {items[i].BaseName}, skipping it.", LogName);
+                            MarkInvalid(i, items[i].ClickRect, resolved);
+                        }
+                    }
+
+                    await TaskUtils.NextFrame();
                 }
-
-                await TaskUtils.NextFrame();
+            }
+            finally
+            {
+                // Runs on success, error and exceptions: never leave Shift held or currency on the cursor.
+                Scripts.ReleaseAll();
             }
 
+            GlobalLog.Info($"Craft finished: {DoneRenderRects.Count} done, {InvalidItemsRects.Count} skipped.", LogName);
             return true;
+        }
+
+        private CraftingAction Evaluate(CraftStep step, string text, int idx, RectangleF rect,
+            HashSet<int> resolved, HashSet<int> progressed)
+        {
+            if (!CurrentState.Recipe.IsBaseUseCondition(text))
+            {
+                MarkInvalid(idx, rect, resolved);
+                return CraftingAction.Skip;
+            }
+
+            if (CurrentState.Recipe.IsMainCondition(text))
+            {
+                DoneRenderRects.Add(rect);
+                resolved.Add(idx);
+                return CraftingAction.Complete;
+            }
+
+            if (!step.IsUseCondition(text) || step.IsStopUseCondition(text))
+            {
+                return CraftingAction.Skip;
+            }
+
+            progressed.Add(idx);
+            return CraftingAction.Continue;
+        }
+
+        private void MarkInvalid(int idx, RectangleF rect, HashSet<int> resolved)
+        {
+            if (resolved.Add(idx))
+            {
+                InvalidItemsRects.Add(rect);
+            }
         }
 
         private bool PreCraftCheck()
         {
-            if (CurrentState.Recipe.MainConditions.Count == 0 ||
-                CurrentState.Recipe.MainConditions.All(string.IsNullOrWhiteSpace))
+            var recipe = CurrentState.Recipe;
+            if (recipe.MainConditions.All(string.IsNullOrWhiteSpace))
             {
                 GlobalLog.Error("Regex pattern is empty.", LogName);
                 return false;
             }
 
-            if (CurrentState.Recipe.CraftSteps.Count == 0)
+            if (recipe.CraftSteps.Count == 0)
             {
                 GlobalLog.Error("Craft steps are empty.", LogName);
                 return false;
+            }
+
+            var patterns = recipe.MainConditions
+                .Append(recipe.BaseUseCondition)
+                .Concat(recipe.CraftSteps.SelectMany(s => new[] { s.UseCondition, s.StopUseCondition }))
+                .Where(p => !string.IsNullOrWhiteSpace(p));
+            foreach (var pattern in patterns)
+            {
+                if (!RegexFinder.Validate(pattern, out var error))
+                {
+                    GlobalLog.Error($"Invalid regex \"{pattern}\": {error}", LogName);
+                    return false;
+                }
             }
 
             return true;
@@ -250,13 +299,19 @@ namespace RegexCrafter.Crafting
 
         protected virtual void BeforeStart()
         {
-            GlobalLog.Debug("It`s base BeforeStart method. No action", LogName);
         }
 
         private void Import()
         {
-            var jsonStr = Encoding.UTF8.GetString(Convert.FromBase64String(_importExportText));
-            CurrentState = JsonConvert.DeserializeObject<TState>(jsonStr);
+            try
+            {
+                var jsonStr = Encoding.UTF8.GetString(Convert.FromBase64String(_importExportText.Trim()));
+                CurrentState = JsonConvert.DeserializeObject<TState>(jsonStr) ?? throw new Exception("empty recipe");
+            }
+            catch (Exception e)
+            {
+                GlobalLog.Error($"Import failed: {e.Message}", LogName);
+            }
         }
 
         private void Export()

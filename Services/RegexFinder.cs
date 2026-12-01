@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.RegularExpressions;
@@ -86,6 +86,29 @@ namespace RegexCrafter.Services
         #region Public Text Analysis Methods
 
         /// <summary>
+        ///     Checks that every regex in a pattern line compiles.
+        /// </summary>
+        public static bool Validate(string patternLine, out string error)
+        {
+            error = null;
+            var (exclude, include, singleInclude) = ParsePattern(patternLine);
+            foreach (var pattern in exclude.Concat(include).Concat(singleInclude))
+            {
+                try
+                {
+                    GetOrCreateRegex(pattern);
+                }
+                catch (ArgumentException e)
+                {
+                    error = e.Message;
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        /// <summary>
         ///     Checks if the text contains any matches for the given pattern
         /// </summary>
         public static bool ContainsPatternInText(string text, string pattern)
@@ -131,7 +154,7 @@ namespace RegexCrafter.Services
             if (exclude.Length > 0)
             {
                 var result = ContainsAnyPattern(linesArray, exclude, out var foundPatterns);
-                GlobalLog.Info(
+                GlobalLog.Debug(
                     $"Excluded: need find {foundPatterns.Length}/{exclude.Length} \n Found excluded patterns: [{string.Join(", ", foundPatterns)}]",
                     LogName);
                 if (result)
@@ -144,7 +167,7 @@ namespace RegexCrafter.Services
             if (singleInclude.Length > 0)
             {
                 var result = ContainsAnyPattern(linesArray, singleInclude, out var foundPatterns);
-                GlobalLog.Info(
+                GlobalLog.Debug(
                     $"Include Only one: need find {foundPatterns.Length}/1 \n Found excluded patterns: [{string.Join(", ", foundPatterns)}]",
                     LogName);
                 if (result && foundPatterns.Length > 1)
@@ -157,7 +180,7 @@ namespace RegexCrafter.Services
             if (include.Length > 0)
             {
                 var result = ContainsAllPatterns(linesArray, include, out var foundPatterns);
-                GlobalLog.Info(
+                GlobalLog.Debug(
                     $"Include: need find {foundPatterns.Length}/{include.Length} \n Found include patterns: [{string.Join(", ", foundPatterns)}]",
                     LogName);
                 return result;

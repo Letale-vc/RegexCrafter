@@ -12,14 +12,11 @@ namespace RegexCrafter.Places
     {
         private const string LogName = "MousePositionCrafting";
         private readonly RegexCrafter _core;
-        private RectangleF? _lastItemRect;
 
         public MousePosition(RegexCrafter core)
         {
             _core = core ?? throw new ArgumentNullException(nameof(core));
         }
-
-        private IInput Input => _core.Input;
 
         private Scripts Scripts => _core.Scripts;
 
@@ -39,7 +36,7 @@ namespace RegexCrafter.Places
                 return SyncTask.FromResult(new GetItemsResult(false, []));
             }
 
-            if (uiHover.Entity.Address == 0 && !uiHover.IsValid)
+            if (uiHover.Entity.Address == 0 || !uiHover.IsValid)
             {
                 GlobalLog.Debug("Hovered item is not valid.", LogName);
                 return SyncTask.FromResult(new GetItemsResult(false, []));
@@ -50,6 +47,7 @@ namespace RegexCrafter.Places
                 GlobalLog.Debug($"Base item type not found for path: {uiHover.Entity.Path}", LogName);
                 return SyncTask.FromResult(new GetItemsResult(false, []));
             }
+
             var entity = uiHover.Entity;
 
             var baseComp = entity.GetComponent<Base>();

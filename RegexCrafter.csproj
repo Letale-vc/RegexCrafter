@@ -16,22 +16,20 @@
       <HintPath>$(exapiPackage)\ExileCore.dll</HintPath>
       <Private>False</Private>
     </Reference>
-    <Reference Include="ItemFilterLibrary">
-      <HintPath>$(exapiPackage)\InputHumanizerLib.dll</HintPath>
-      <Private>False</Private>
-    </Reference>
-    <Reference Include="ItemFilterLibrary">
-      <HintPath>$(exapiPackage)\InputHumanizer.dll</HintPath>
+    <Reference Include="Hexa.NET.ImGui">
+      <HintPath>$(exapiPackage)\Hexa.NET.ImGui.dll</HintPath>
       <Private>False</Private>
     </Reference>
   </ItemGroup>
   <ItemGroup>
-    <PackageReference Include="ImGui.NET" Version="1.90.0.1" />
     <PackageReference Include="morelinq" Version="4.0.0" />
-    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
     <PackageReference Include="SharpDX.Mathematics" Version="4.2.0" />
   </ItemGroup>
   <ItemGroup>
     <Folder Include="Docs\" />
+  </ItemGroup>
+  <ItemGroup>
+    <Using Include="Hexa.NET.ImGui" />
   </ItemGroup>
 </Project>

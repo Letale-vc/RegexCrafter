@@ -55,7 +55,7 @@ namespace RegexCrafter.Helpers
             while (timer.ElapsedMilliseconds < timeout)
             {
                 ct.ThrowIfCancellationRequested();
-                GlobalLog.Info(
+                GlobalLog.Debug(
                     $"Waiting for {desc} ({Math.Round(timer.ElapsedMilliseconds / 1000f, 2)}/{timeout / 1000f}).", LogName);
                 await TaskUtils.NextFrame();
                 if (condition())

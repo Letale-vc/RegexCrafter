@@ -15,8 +15,8 @@ namespace RegexCrafter.Helpers
     {
         private const string LogName = "StashTab";
         public int Index => core.GameController.Game.IngameState.IngameUi.StashElement.IndexVisibleStash;
-        public bool IsVisible => Inventory.IsVisible;
-        public InventoryType TabType => Inventory.InvType;
+        public bool IsVisible => Inventory?.IsVisible ?? false;
+        public InventoryType TabType => Inventory?.InvType ?? default;
 
         private StashTabContainerInventory StashTabContainerInventory =>
             core.GameController?.Game?.IngameState?.IngameUi?.StashElement?.Inventories[Index];
@@ -25,7 +25,7 @@ namespace RegexCrafter.Helpers
         public Inventory Inventory => StashTabContainerInventory?.Inventory;
 
         public List<InventoryItemData> VisibleItems => Inventory?.VisibleInventoryItems
-            .Where(x => x != null && x.Type == ElementType.InventoryItem).Select(x => new InventoryItemData(x)).ToList();
+            ?.Where(x => x != null && x.Type == ElementType.InventoryItem).Select(x => new InventoryItemData(x)).ToList();
 
         public IEnumerable<ItemData> GetItems()
         {
@@ -50,8 +50,8 @@ namespace RegexCrafter.Helpers
             }
         }
         public bool IsPublic => core.GameController.Game.IngameState.ServerData.PlayerStashTabs
-            .First(x => x.Name == TabName)
-            .Flags.HasFlag(InventoryTabFlags.Public);
+            .FirstOrDefault(x => x.Name == TabName)
+            ?.Flags.HasFlag(InventoryTabFlags.Public) ?? false;
 
         public bool ContainsItem(string baseName)
         {
@@ -87,6 +87,7 @@ namespace RegexCrafter.Helpers
                 return result;
             }
 
+            if (result) return true;
             if (!await SwitchCurrencyTab())
             {
                 GlobalLog.Error("Failed to switch to Currency tab.", LogName);
@@ -115,6 +116,7 @@ namespace RegexCrafter.Helpers
                 return result;
             }
 
+            if (result) return true;
             if (!await SwitchCurrencyTab())
             {
                 GlobalLog.Error("Failed to switch to Currency tab.", LogName);
@@ -136,6 +138,7 @@ namespace RegexCrafter.Helpers
             {
                 return (item != null, item);
             }
+            if (item != null) return (true, item);
             if (!await SwitchCurrencyTab())
             {
                 GlobalLog.Error("Failed to switch to Currency tab.", LogName);
@@ -158,6 +161,7 @@ namespace RegexCrafter.Helpers
             {
                 return (item != null, item);
             }
+            if (item != null) return (true, item);
             if (!await SwitchCurrencyTab())
             {
                 GlobalLog.Error("Failed to switch to Currency tab.", LogName);
@@ -194,47 +198,24 @@ namespace RegexCrafter.Helpers
             return item != null;
         }
 
-        public async SyncTask<bool> SwitchCurrencyTab(CurrencyTabType typeButton)
+        public async SyncTask<bool> SwitchCurrencyTab(CurrencyTabType typeButton = CurrencyTabType.None)
         {
             if (!IsVisible || TabType != InventoryType.CurrencyStash)
             {
                 return false;
             }
-            if (!TryGetCurrencySwitchButton(typeButton, out var button))
+
+            if (typeButton == CurrencyTabType.None)
             {
-                return false;
+                typeButton = GetCurrentCurrencyTabType() switch
+                {
+                    CurrencyTabType.General => CurrencyTabType.Atlas,
+                    CurrencyTabType.Atlas => CurrencyTabType.General,
+                    _ => CurrencyTabType.None
+                };
             }
 
-            if (!await button.MoveAndClick())
-            {
-                return false;
-            }
-
-            return await core.Wait.Sleep(100);
-        }
-
-        public async SyncTask<bool> SwitchCurrencyTab()
-        {
-            if (IsVisible || TabType != InventoryType.CurrencyStash)
-            {
-                return false;
-            }
-            var currentCurrencyTabType = GetCurrentCurrencyTabType();
-
-
-            Element button = null;
-            if (currentCurrencyTabType ==
-                CurrencyTabType.General && !TryGetCurrencySwitchButton(CurrencyTabType.Atlas, out button))
-            {
-                return false;
-            }
-            if (currentCurrencyTabType == CurrencyTabType.Atlas &&
-                !TryGetCurrencySwitchButton(CurrencyTabType.General, out button))
-            {
-                return false;
-            }
-
-            if (button == null)
+            if (typeButton == CurrencyTabType.None || !TryGetCurrencySwitchButton(typeButton, out var button))
             {
                 return false;
             }
@@ -253,11 +234,11 @@ namespace RegexCrafter.Helpers
             {
                 return CurrencyTabType.None;
             }
-            if (Inventory.Children[1].IsVisible)
+            if (Inventory.Children.Count > 1 && Inventory.Children[1].IsVisible)
             {
                 return CurrencyTabType.General;
             }
-            if (Inventory.Children[2].IsVisible)
+            if (Inventory.Children.Count > 2 && Inventory.Children[2].IsVisible)
             {
                 return CurrencyTabType.Atlas;
             }
@@ -272,7 +253,7 @@ namespace RegexCrafter.Helpers
                 return false;
             }
 
-            element = Inventory.FindChildRecursive(x => x.Text == typeButton.ToString()).Parent;
+            element = Inventory.FindChildRecursive(x => x.Text == typeButton.ToString())?.Parent;
             if (element == null)
             {
                 GlobalLog.Error($"Not find button {typeButton}.", LogName);

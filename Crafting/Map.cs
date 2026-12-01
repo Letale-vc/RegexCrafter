@@ -18,7 +18,7 @@ namespace RegexCrafter.Crafting
     {
         private const string LogName = "CraftMap";
 
-        private const string BaseUseCondition = "\"!corrupted\" \"map\"";
+        private const string BaseUseCondition = "\"!corrupted\" \"item class: maps\"";
 
         private readonly string[] _chiselList = [.. CurrencyNames.GetChiselNames()];
 
@@ -135,7 +135,7 @@ namespace RegexCrafter.Crafting
                 CurrencyNames.ChiselOfAvarice => CraftStepFactory.ChiselOfAvariceStep,
                 CurrencyNames.ChiselOfDivination => CraftStepFactory.ChiselOfDivinationStep,
                 CurrencyNames.ChiselOfProcurement => CraftStepFactory.ChiselOfProcurementStep,
-                CurrencyNames.ChiselOfScarabs => CraftStepFactory.ChiselOfScarabsStep,
+                CurrencyNames.ChiselOfThreads => CraftStepFactory.ChiselOfThreadsStep,
                 CurrencyNames.ChiselOfProliferation => CraftStepFactory.ChiselOfProliferationStep,
                 _ => throw new ArgumentOutOfRangeException()
             };

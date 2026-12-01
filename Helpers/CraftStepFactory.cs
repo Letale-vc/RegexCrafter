@@ -1,20 +1,27 @@
-namespace RegexCrafter.Helpers
+﻿namespace RegexCrafter.Helpers
 {
     public static class CraftStepFactory
     {
-        public static CraftStep ScouringStep { get; } = new CraftStep { Currency = CurrencyNames.OrbOfScouring, UseCondition = "\"rare|magic\"", StopUseCondition = "\"normal\"" };
+        // Rarity checks are anchored to the "Rarity: X" line, otherwise map mods like "more Magic Monsters" match.
+        private const string Normal = "\"^rarity: normal\"";
+        private const string Magic = "\"^rarity: magic\"";
+        private const string Rare = "\"^rarity: rare\"";
+        private const string NotMagic = "\"!^rarity: magic\"";
+        private const string NotRare = "\"!^rarity: rare\"";
 
-        public static CraftStep OnlyMagicScouringStep { get; } = new CraftStep { Currency = CurrencyNames.OrbOfScouring, UseCondition = "\"magic\"", StopUseCondition = "\"rarity:.*normal\"" };
+        public static CraftStep ScouringStep => new() { Currency = CurrencyNames.OrbOfScouring, UseCondition = "\"^rarity: (rare|magic)\"", StopUseCondition = Normal };
 
-        public static CraftStep ChaosSpamStep { get; } = new CraftStep { Currency = CurrencyNames.ChaosOrb, UseCondition = "\"rare\"", StopUseCondition = "\"!rare\"" };
+        public static CraftStep OnlyMagicScouringStep => new() { Currency = CurrencyNames.OrbOfScouring, UseCondition = Magic, StopUseCondition = Normal };
 
-        public static CraftStep OnlyRareScouringStep { get; } = new CraftStep { Currency = CurrencyNames.OrbOfScouring, UseCondition = "\"rare\"", StopUseCondition = "\"!rare\"" };
+        public static CraftStep ChaosSpamStep => new() { Currency = CurrencyNames.ChaosOrb, UseCondition = Rare, StopUseCondition = NotRare };
 
-        public static CraftStep AlterationStep { get; } = new CraftStep { Currency = CurrencyNames.OrbOfAlteration, UseCondition = "\"magic\"", StopUseCondition = "\"!magic\"" };
+        public static CraftStep OnlyRareScouringStep => new() { Currency = CurrencyNames.OrbOfScouring, UseCondition = Rare, StopUseCondition = NotRare };
 
-        public static CraftStep AlchemyStep { get; } = new CraftStep { Currency = CurrencyNames.OrbOfAlchemy, UseCondition = "\"normal\"", StopUseCondition = "\"rare\"" };
+        public static CraftStep AlterationStep => new() { Currency = CurrencyNames.OrbOfAlteration, UseCondition = Magic, StopUseCondition = NotMagic };
 
-        public static CraftStep TransmutationStep { get; } = new CraftStep { Currency = CurrencyNames.OrbOfTransmutation, UseCondition = "\"normal\"", StopUseCondition = "\"magic\"" };
+        public static CraftStep AlchemyStep => new() { Currency = CurrencyNames.OrbOfAlchemy, UseCondition = Normal, StopUseCondition = Rare };
+
+        public static CraftStep TransmutationStep => new() { Currency = CurrencyNames.OrbOfTransmutation, UseCondition = Normal, StopUseCondition = Magic };
 
         public static CraftStep ChiselOfAvariceStep { get; } = new CraftStep
         {
@@ -40,11 +47,11 @@ namespace RegexCrafter.Helpers
             IsOneTimeUse = true
         };
 
-        public static CraftStep ChiselOfScarabsStep { get; } = new CraftStep
+        public static CraftStep ChiselOfThreadsStep { get; } = new CraftStep
         {
-            Currency = CurrencyNames.ChiselOfScarabs,
-            UseCondition = "\"!sca.*([2-9].|1..)%\" \"map\"",
-            StopUseCondition = "\"!map\" \"sca.*([2-9].|1..)%\"",
+            Currency = CurrencyNames.ChiselOfThreads,
+            UseCondition = "\"!\\(thr.*([2-9].|1..)%\" \"map\"",
+            StopUseCondition = "\"!map\" \"\\(thr.*([2-9].|1..)%\"",
             IsOneTimeUse = true
         };
 

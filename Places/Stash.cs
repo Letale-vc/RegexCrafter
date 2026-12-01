@@ -22,9 +22,8 @@ namespace RegexCrafter.Places
             CurrentTab = new StashTab(_core);
         }
 
-        private IInput Input => _core.Input;
+        private InputSimulator Input => _core.Input;
         private Settings Settings => _core.Settings;
-        private CancellationToken CancellationToken => _core.Cts.Token;
         public bool IsVisible => _core.GameController.Game.IngameState.IngameUi.StashElement.IsVisible;
         public string CurrentTabName => CurrentTab.TabName;
 
@@ -86,45 +85,28 @@ namespace RegexCrafter.Places
                 return false;
             }
 
-            if (idxNeedles == CurrentTab.Index)
+            for (var attempt = 0; attempt < 3 && idxNeedles != CurrentTab.Index; attempt++)
             {
-                return true;
-            }
-            while (idxNeedles != CurrentTab.Index)
-            {
-                if (!IsVisible)
+                var diff = idxNeedles - CurrentTab.Index;
+                var key = diff < 0 ? Keys.Left : Keys.Right;
+                for (var i = Math.Abs(diff); i > 0; i--)
                 {
-                    GlobalLog.Error("Stash is not visible.", LogName);
-                    return false;
+                    ct.ThrowIfCancellationRequested();
+                    await Input.KeyPress(key, ct);
+                    await _core.Wait.LatencySleep(ct);
                 }
 
-                CancellationToken.ThrowIfCancellationRequested();
-
-                var leftOrRight = idxNeedles < CurrentTab.Index ? 0 : 1;
-
-                if (leftOrRight == 0)
-                {
-                    for (var i = CurrentTab.Index - idxNeedles; i > 0; i--)
-                    {
-                        CancellationToken.ThrowIfCancellationRequested();
-                        await Input.SimulateKeyEvent(Keys.Left, ct);
-                        await _core.Wait.LatencySleep(ct);
-                    }
-                }
-                else
-                {
-                    for (var i = idxNeedles - CurrentTab.Index; i > 0; i--)
-                    {
-                        CancellationToken.ThrowIfCancellationRequested();
-                        await Input.SimulateKeyEvent(Keys.Right, ct);
-                        await _core.Wait.LatencySleep(ct);
-                    }
-                }
+                // Wait for the game to update the index before deciding to press again, otherwise we overshoot.
+                await _core.Wait.For(() => CurrentTab.Index == idxNeedles, "switch tab", 1000, ct);
             }
 
-            await _core.Wait.SleepSafe(100, 200, ct);
-            await _core.Wait.For(() => CurrentTab.Inventory != null, "Switch tab", 1000, ct);
-            return true;
+            if (idxNeedles != CurrentTab.Index)
+            {
+                GlobalLog.Error($"Failed to switch to tab #{idxNeedles}.", LogName);
+                return false;
+            }
+
+            return await _core.Wait.For(() => CurrentTab.Inventory != null, "tab inventory", 1000, ct);
         }
 
         public bool TabIsExist(string tabName)

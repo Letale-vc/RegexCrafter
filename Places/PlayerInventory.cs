@@ -1,4 +1,4 @@
-using ExileCore.PoEMemory.Components;
+﻿using ExileCore.PoEMemory.Components;
 using ExileCore.Shared;
 using ExileCore.Shared.Enums;
 using RegexCrafter.Helpers;
@@ -8,6 +8,7 @@ using SharpDX;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Windows.Forms;
 
 namespace RegexCrafter.Places
 {
@@ -103,12 +104,12 @@ namespace RegexCrafter.Places
                 return false;
             }
 
-            if (!await _core.Input.MoveMouseToScreenPosition(clickRect.Value))
+            if (!await _core.Input.Click(clickRect.Value, MouseButtons.Right))
             {
                 return false;
             }
 
-            return await _core.Input.Click();
+            return await _core.Wait.SleepSafe(100, 200);
         }
 
         #endregion

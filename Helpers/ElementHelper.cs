@@ -3,18 +3,18 @@ using ExileCore.PoEMemory;
 using ExileCore.PoEMemory.Components;
 using ExileCore.Shared;
 using ExileCore.Shared.Enums;
-using RegexCrafter.Interface;
 using Cursor = ExileCore.PoEMemory.MemoryObjects.Cursor;
 
 namespace RegexCrafter.Helpers
 {
     public static class ElementHelper
     {
-        private static IInput _input;
+        private const string LogName = "ElementHelper";
+        private static InputSimulator _input;
         private static Cursor _cursor;
         private static Wait _wait;
 
-        public static void Init(Cursor cursor, IInput input, Wait wait)
+        public static void Init(Cursor cursor, InputSimulator input, Wait wait)
         {
             _cursor = cursor;
             _input = input;
@@ -25,7 +25,7 @@ namespace RegexCrafter.Helpers
         {
             if (element.IsVisible)
             {
-                return await _input.MoveMouseToScreenPosition(element.GetClientRectCache);
+                return await _input.MoveMouse(element.GetClientRectCache);
             }
             return false;
         }
@@ -43,42 +43,45 @@ namespace RegexCrafter.Helpers
         {
             if (element.IsVisible)
             {
-                return await _input.Click(button, element.GetClientRectCache);
+                return await _input.Click(element.GetClientRectCache, button);
             }
             return false;
         }
 
         public static async SyncTask<bool> OnTakeForUse(this Element element)
         {
-            if (!element.IsVisible)
-            {
-                return false;
-            }
-            if (element.Entity == null)
-            {
-                return false;
-            }
-            if (element.Entity.Type != EntityType.Item)
-            {
-                return false;
-            }
-            if (!element.Entity.TryGetComponent<Base>(out var @base))
-            {
-                return false;
-            }
-            if (!@base.Info.FlavourText.StartsWith("Right click"))
+            if (!IsValidItem(element, nameof(OnTakeForUse)))
             {
                 return false;
             }
 
-            if (!await _input.Click(MouseButtons.Right, element.GetClientRectCache))
+            var rect = element.GetClientRectCache;
+            GlobalLog.Debug($"OnTakeForUse: right click {element.Entity.Path} at {rect}", LogName);
+            if (!await _input.Click(rect, MouseButtons.Right))
             {
+                GlobalLog.Error($"OnTakeForUse: right click failed at {rect}", LogName);
                 return false;
             }
 
             await _wait.SleepSafe(100, 200); // Give some time for the cursor to change action
             return true;
-            //return await Wait.For(() => _cursor.Action == MouseActionType.UseItem, "On take for use", 500);
+        }
+
+        private static bool IsValidItem(Element element, string caller)
+        {
+            string error = null;
+            if (element == null) error = "element is null";
+            else if (!element.IsVisible) error = "element is not visible";
+            else if (element.Entity == null) error = "entity is null";
+            else if (element.Entity.Type != EntityType.Item) error = $"entity type is {element.Entity.Type}";
+
+            if (error == null)
+            {
+                return true;
+            }
+
+            GlobalLog.Error($"{caller}: {error}", LogName);
+            return false;
         }
 
         public static async SyncTask<bool> OnTakeForHold(this Element element)
@@ -119,20 +122,14 @@ namespace RegexCrafter.Helpers
                 return false;
             }
 
-            if (!await _input.SimulateKeyEvent(Keys.LControlKey, true, false))
+            try
             {
-                return false;
+                return await _input.KeyDown(Keys.LControlKey) && await _input.Click(element.GetClientRect());
             }
-            if (!await _input.Click(element.GetClientRect()))
+            finally
             {
-                return false;
+                await _input.KeyUp(Keys.LControlKey);
             }
-            if (!await _input.SimulateKeyEvent(Keys.LControlKey, false))
-            {
-                return false;
-            }
-
-            return true;
         }
     }
 }

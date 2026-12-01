@@ -41,7 +41,7 @@ namespace RegexCrafter.Helpers
 
         [Currency(CurrencyTabType.Atlas)] public const string ChiselOfProcurement = "Maven's Chisel of Procurement";
 
-        [Currency(CurrencyTabType.Atlas)] public const string ChiselOfScarabs = "Maven's Chisel of Scarabs";
+        [Currency(CurrencyTabType.Atlas)] public const string ChiselOfThreads = "Maven's Chisel of Threads";
 
         [Currency(CurrencyTabType.Atlas)] public const string ChiselOfProliferation = "Maven's Chisel of Proliferation";
 
@@ -83,7 +83,7 @@ namespace RegexCrafter.Helpers
             return
             [
                 ChiselOfProliferation, ChiselOfProcurement,
-                ChiselOfScarabs, ChiselOfDivination, ChiselOfAvarice
+                ChiselOfThreads, ChiselOfDivination, ChiselOfAvarice
             ];
         }
     }
