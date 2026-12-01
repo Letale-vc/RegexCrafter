@@ -1,8 +1,9 @@
-﻿using System.Windows.Forms;
+﻿using System;
+using System.ComponentModel;
+using System.Windows.Forms;
 using ExileCore.Shared.Attributes;
 using ExileCore.Shared.Interfaces;
 using ExileCore.Shared.Nodes;
-using RegexCrafter.Enums;
 
 namespace RegexCrafter
 {
@@ -27,10 +28,10 @@ namespace RegexCrafter
         public ToggleNode SmoothMove { get; set; } = new(true);
 
         [Menu("Max move frames", "Upper limit of frames one mouse move takes. Lower = faster.")]
-        public RangeNode<int> MaxMoveFrames { get; set; } = new(5, 1, 20);
+        public RangeNode<int> MaxMoveFrames { get; set; } = new(8, 1, 20);
 
         [Menu("Pixels per frame", "Distance covered per frame. Higher = faster.")]
-        public RangeNode<int> PixelsPerFrame { get; set; } = new(200, 20, 1000);
+        public RangeNode<int> PixelsPerFrame { get; set; } = new(20, 20, 1000);
 
         [Menu("Click padding (px)", "Random click point stays this far from the item edge.")]
         public RangeNode<int> ClickPadding { get; set; } = new(20, 0, 40);
@@ -52,10 +53,29 @@ namespace RegexCrafter
     {
         public string CurrencyTab { get; set; } = string.Empty;
         public string DeliriumTab { get; set; } = string.Empty;
-
-        // public string DumpTab { get; set; } = string.Empty;
-        // public string DelveTab { get; set; } = string.Empty;
         public string WhereCraftItemTab { get; set; } = string.Empty;
-        // public string WhereDoneItemTab { get; set; } = string.Empty;
+    }
+
+    public enum CraftPlaceType
+    {
+        [Description("Inventory")] Inventory = 0,
+        [Description("Stash")] Stash = 1,
+        [Description("Mouse position")] MousePosition = 2
+    }
+
+    public enum CurrencyPlaceType
+    {
+        [Description("Inventory")] Inventory = 0,
+        [Description("Stash")] Stash = 1
+    }
+
+    public static class EnumExtensions
+    {
+        public static string GetDescription(this Enum value)
+        {
+            var field = value.GetType().GetField(value.ToString());
+            var attribute = field == null ? null : (DescriptionAttribute)Attribute.GetCustomAttribute(field, typeof(DescriptionAttribute));
+            return attribute?.Description ?? value.ToString();
+        }
     }
 }

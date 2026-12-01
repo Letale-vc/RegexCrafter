@@ -4,7 +4,7 @@ using System.Threading;
 using ExileCore;
 using ExileCore.Shared;
 
-namespace RegexCrafter.Helpers
+namespace RegexCrafter.Game
 {
     public class Wait
     {
@@ -64,7 +64,7 @@ namespace RegexCrafter.Helpers
                 }
             }
 
-            GlobalLog.Error($"Wait for {desc} timeout.", LogName);
+            GlobalLog.Debug($"Wait for {desc} timeout.", LogName);
             return false;
         }
 

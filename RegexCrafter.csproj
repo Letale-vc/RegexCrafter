@@ -27,7 +27,9 @@
     <PackageReference Include="SharpDX.Mathematics" Version="4.2.0" />
   </ItemGroup>
   <ItemGroup>
-    <Folder Include="Docs\" />
+    <!-- Tests are a separate project (HUD only compiles the top-level .csproj). -->
+    <Compile Remove="Tests\**" />
+    <None Remove="Tests\**" />
   </ItemGroup>
   <ItemGroup>
     <Using Include="Hexa.NET.ImGui" />

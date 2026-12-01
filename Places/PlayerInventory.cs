@@ -1,137 +1,37 @@
-﻿using ExileCore.PoEMemory.Components;
+﻿using System.Collections.Generic;
+using System.Threading;
 using ExileCore.Shared;
 using ExileCore.Shared.Enums;
-using RegexCrafter.Helpers;
-using RegexCrafter.Interface;
-using RegexCrafter.Models;
-using SharpDX;
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Windows.Forms;
+using RegexCrafter.Game;
 
 namespace RegexCrafter.Places
 {
-    public class PlayerInventory : ICurrencyPlace, ICraftingPlace
+    public class PlayerInventory(RegexCrafter core) : ICurrencyPlace, ICraftingPlace
     {
-        private readonly RegexCrafter _core;
+        private const string LogName = "PlayerInventory";
 
-        public PlayerInventory(RegexCrafter core)
+        public bool IsVisible => core.GameController.Game.IngameState.IngameUi.InventoryPanel.IsVisible;
+
+        public IReadOnlyList<ItemData> GetItems()
         {
-            _core = core ??
-                    throw new ArgumentNullException(nameof(core),
-                        "PlayerInventory requires a valid RegexCrafter instance.");
-            GlobalLog.Debug("PlayerInventory initialized.", "PlayerInventory");
+            var inventory = core.GameController.IngameState.IngameUi.InventoryPanel[InventoryIndex.PlayerInventory];
+            return PlaceHelper.ReadItems(inventory?.VisibleInventoryItems);
         }
 
-        public bool IsVisible => _core.GameController.Game.IngameState.IngameUi.InventoryPanel.IsVisible;
-        public bool SupportChainCraft { get; } = true;
-        private IEnumerable<ItemData> GetItems()
+        public SyncTask<bool> PrepareAsync(CancellationToken ct)
         {
-            var inventory = _core.GameController.IngameState.IngameUi.InventoryPanel[InventoryIndex.PlayerInventory];
-            if (inventory == null) yield break;
-
-            foreach (var itemElement in inventory.VisibleInventoryItems)
-            {
-                var entity = itemElement.Entity;
-                if (entity == null || entity.Address == 0) continue;
-
-                var baseComp = entity.GetComponent<Base>();
-                var stack = entity.GetComponent<Stack>();
-
-                yield return new ItemData(
-                    entity.Address,
-                    baseComp?.Name ?? string.Empty,
-                    stack?.Size ?? 1,
-                    itemElement.GetClientRectCache
-                );
-            }
+            return SyncTask.FromResult(IsVisible);
         }
 
-        #region ICurrencyPlace Implementation
-
-        public SyncTask<bool> HasCurrencyAsync(string currency)
+        public async SyncTask<bool> TakeCurrencyAsync(string currency, CancellationToken ct)
         {
-            if (!IsVisible)
+            if (PlaceHelper.Find(GetItems(), currency) is not { } item)
             {
-                GlobalLog.Error("Player inventory is not visible.", "PlayerInventory");
-                return SyncTask.FromResult(false);
-            }
-
-            if (string.IsNullOrEmpty(currency))
-            {
-                GlobalLog.Error("Currency name cannot be null or empty.", "PlayerInventory");
-                return SyncTask.FromResult(false);
-            }
-            return SyncTask.FromResult(GetItems().Any(x => x.BaseName.Contains(currency) || x.BaseName == currency));
-        }
-
-        public bool HasCurrency(string currency)
-        {
-            if (!IsVisible)
-            {
-                GlobalLog.Error("Player inventory is not visible.", "PlayerInventory");
+                GlobalLog.Error($"No {currency} in player inventory.", LogName);
                 return false;
             }
 
-            if (string.IsNullOrEmpty(currency))
-            {
-                GlobalLog.Error("Currency name cannot be null or empty.", "PlayerInventory");
-                return false;
-            }
-
-            return GetItems().Any(x => x.BaseName.Contains(currency) || x.BaseName == currency);
+            return await PlaceHelper.TakeForUse(core, item, ct);
         }
-        public async SyncTask<bool> TakeCurrencyForUseAsync(string currency)
-        {
-
-            RectangleF? clickRect = null;
-
-            foreach (var item in GetItems())
-            {
-                if (item.BaseName.Contains(currency, StringComparison.OrdinalIgnoreCase))
-                {
-                    if (clickRect == null)
-                    {
-                        clickRect = item.ClickRect;
-                        break;
-                    }
-                }
-            }
-            if (clickRect == null)
-            {
-                GlobalLog.Error($"No {currency} found in player inventory.", "PlayerInventory");
-                return false;
-            }
-
-            if (!await _core.Input.Click(clickRect.Value, MouseButtons.Right))
-            {
-                return false;
-            }
-
-            return await _core.Wait.SleepSafe(100, 200);
-        }
-
-        #endregion
-
-        #region ICraftingPlace Implementation
-
-
-        public SyncTask<GetItemsResult> GetItemsAsync()
-        {
-            return SyncTask.FromResult(new GetItemsResult(true, GetItems().ToList()));
-        }
-
-        public SyncTask<bool> PrepareCraftingPlace()
-        {
-            return SyncTask.FromResult(true);
-        }
-
-        public bool CanCraft()
-        {
-            return IsVisible;
-        }
-
-        #endregion
     }
 }

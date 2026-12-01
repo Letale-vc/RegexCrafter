@@ -1,7 +1,7 @@
 using System;
 using System.Threading;
 
-namespace RegexCrafter.Helpers
+namespace RegexCrafter.Game
 {
     public class Clipboard : IDisposable
     {

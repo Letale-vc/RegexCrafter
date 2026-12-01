@@ -1,4 +1,4 @@
-﻿namespace RegexCrafter.Helpers
+﻿namespace RegexCrafter.Game
 {
     internal static class GlobalLog
     {

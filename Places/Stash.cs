@@ -1,58 +1,84 @@
-﻿using ExileCore.PoEMemory.MemoryObjects;
-using ExileCore.Shared;
-using ExileCore.Shared.Enums;
-using RegexCrafter.Helpers;
-using RegexCrafter.Interface;
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Windows.Forms;
+using ExileCore.PoEMemory;
+using ExileCore.PoEMemory.Elements;
+using ExileCore.PoEMemory.MemoryObjects;
+using ExileCore.Shared;
+using ExileCore.Shared.Enums;
+using RegexCrafter.Game;
 
 namespace RegexCrafter.Places
 {
-    public class Stash : ICurrencyPlace, ICraftingPlace
+    public class Stash(RegexCrafter core) : ICurrencyPlace, ICraftingPlace
     {
         private const string LogName = "Stash";
-        private readonly RegexCrafter _core;
+        private static readonly string[] CurrencySubTabs = ["General", "Atlas"];
 
-        public Stash(RegexCrafter core)
-        {
-            _core = core;
-            CurrentTab = new StashTab(_core);
-        }
+        private TabSettings Tabs => core.Settings.TabSettings;
+        private Wait Wait => core.Wait;
+        private StashElement StashUi => core.GameController.Game.IngameState.IngameUi.StashElement;
+        private int CurrentIndex => StashUi.IndexVisibleStash;
+        private Inventory CurrentInventory => StashUi.Inventories[CurrentIndex]?.Inventory;
+        private string CurrentTabName => StashUi.Inventories[CurrentIndex]?.TabName ?? string.Empty;
 
-        private InputSimulator Input => _core.Input;
-        private Settings Settings => _core.Settings;
-        public bool IsVisible => _core.GameController.Game.IngameState.IngameUi.StashElement.IsVisible;
-        public string CurrentTabName => CurrentTab.TabName;
+        public bool IsVisible => StashUi.IsVisible;
 
-        public IReadOnlyList<ServerStashTab> ServerStashTabs => _core.GameController.Game.IngameState.ServerData
-            .PlayerStashTabs.OrderBy(x => x.VisibleIndex).ToList();
+        private IEnumerable<ServerStashTab> ServerTabs =>
+            core.GameController.Game.IngameState.ServerData.PlayerStashTabs.OrderBy(x => x.VisibleIndex);
 
-        public string[] AllTabNames => ServerStashTabs
+        /// <summary>Tabs that can hold currency or items to craft, for the settings combo.</summary>
+        public string[] AllTabNames => ServerTabs
             .Where(x => x.TabType is InventoryTabType.Currency or InventoryTabType.Essence or InventoryTabType.Delirium
-                or InventoryTabType.Normal
-                or InventoryTabType.Premium or InventoryTabType.Quad).OrderBy(x => x.VisibleIndex).Select(x => x.Name)
+                or InventoryTabType.Normal or InventoryTabType.Premium or InventoryTabType.Quad)
+            .Select(x => x.Name)
             .ToArray();
 
-        public StashTab CurrentTab { get; }
-
-        public int GetIndexOfTab(string tabName)
+        public IReadOnlyList<ItemData> GetItems()
         {
-            var tab = ServerStashTabs.FirstOrDefault(x => x.Name == tabName);
-            if (tab == null)
-            {
-                return -1;
-            }
-            return tab.VisibleIndex;
+            var inventory = CurrentInventory;
+            return inventory is { IsVisible: true } ? PlaceHelper.ReadItems(inventory.VisibleInventoryItems) : [];
         }
 
-        public async SyncTask<bool> SwitchTab(string tabName, CancellationToken ct = default)
+        public SyncTask<bool> PrepareAsync(CancellationToken ct)
+        {
+            return SwitchTab(Tabs.WhereCraftItemTab, ct);
+        }
+
+        public async SyncTask<bool> TakeCurrencyAsync(string currency, CancellationToken ct)
+        {
+            var tab = currency.Contains("Delirium Orb") ? Tabs.DeliriumTab : Tabs.CurrencyTab;
+            if (!await SwitchTab(tab, ct))
+            {
+                return false;
+            }
+
+            var item = PlaceHelper.Find(GetItems(), currency);
+            if (item == null && CurrentInventory?.InvType == InventoryType.CurrencyStash)
+            {
+                // Currency tab has General / Atlas sub-tabs, look in the other one.
+                if (await SwitchCurrencySubTab(ct))
+                {
+                    item = PlaceHelper.Find(GetItems(), currency);
+                }
+            }
+
+            if (item is not { } found)
+            {
+                GlobalLog.Error($"No {currency} in stash tab '{tab}'.", LogName);
+                return false;
+            }
+
+            return await PlaceHelper.TakeForUse(core, found, ct);
+        }
+
+        public async SyncTask<bool> SwitchTab(string tabName, CancellationToken ct)
         {
             if (!IsVisible)
             {
-                GlobalLog.Error("Stash is not visible.", LogName);
+                GlobalLog.Error("Stash is not open.", LogName);
                 return false;
             }
 
@@ -61,223 +87,51 @@ namespace RegexCrafter.Places
                 return true;
             }
 
-            if (!AllTabNames.Contains(tabName))
+            var target = ServerTabs.FirstOrDefault(x => x.Name == tabName)?.VisibleIndex ?? -1;
+            if (target < 0)
             {
-                GlobalLog.Error($"Tab {tabName} not found.", LogName);
+                GlobalLog.Error($"Stash tab '{tabName}' not found. Check tab settings.", LogName);
                 return false;
             }
 
-            var idxNeedles = GetStashVisibleIndex(tabName);
-
-            return await SwitchToTabByIndexAsync(idxNeedles);
-        }
-
-        public async SyncTask<bool> SwitchToTabByIndexAsync(int idxNeedles, CancellationToken ct = default)
-        {
-            if (!IsVisible)
+            for (var attempt = 0; attempt < 3 && CurrentIndex != target; attempt++)
             {
-                GlobalLog.Error("Stash is not visible.", LogName);
-                return false;
-            }
-
-            if (idxNeedles < 0 || idxNeedles >= ServerStashTabs.Count)
-            {
-                return false;
-            }
-
-            for (var attempt = 0; attempt < 3 && idxNeedles != CurrentTab.Index; attempt++)
-            {
-                var diff = idxNeedles - CurrentTab.Index;
+                var diff = target - CurrentIndex;
                 var key = diff < 0 ? Keys.Left : Keys.Right;
                 for (var i = Math.Abs(diff); i > 0; i--)
                 {
-                    ct.ThrowIfCancellationRequested();
-                    await Input.KeyPress(key, ct);
-                    await _core.Wait.LatencySleep(ct);
+                    await core.Input.KeyPress(key, ct);
+                    await Wait.LatencySleep(ct);
                 }
 
-                // Wait for the game to update the index before deciding to press again, otherwise we overshoot.
-                await _core.Wait.For(() => CurrentTab.Index == idxNeedles, "switch tab", 1000, ct);
+                // Wait for the game to update the index before pressing again, otherwise we overshoot.
+                await Wait.For(() => CurrentIndex == target, "stash tab switch", 1000, ct);
             }
 
-            if (idxNeedles != CurrentTab.Index)
+            if (CurrentIndex != target)
             {
-                GlobalLog.Error($"Failed to switch to tab #{idxNeedles}.", LogName);
+                GlobalLog.Error($"Failed to switch to stash tab '{tabName}'.", LogName);
                 return false;
             }
 
-            return await _core.Wait.For(() => CurrentTab.Inventory != null, "tab inventory", 1000, ct);
+            return await Wait.For(() => CurrentInventory != null, "stash tab inventory", 1000, ct);
         }
 
-        public bool TabIsExist(string tabName)
+        private async SyncTask<bool> SwitchCurrencySubTab(CancellationToken ct)
         {
-            return AllTabNames.Contains(tabName);
-        }
+            var inventory = CurrentInventory;
+            // Children[1] is the General page, Children[2] the Atlas page.
+            var generalVisible = inventory.Children.Count > 1 && inventory.Children[1].IsVisible;
+            var buttonText = generalVisible ? CurrencySubTabs[1] : CurrencySubTabs[0];
 
-        public async SyncTask<bool> SwitchToCraftTabAsync(CancellationToken ct = default)
-        {
-            if (!IsVisible)
+            Element button = inventory.FindChildRecursive(x => x.Text == buttonText)?.Parent;
+            if (button == null)
             {
-                return false;
-            }
-            return await SwitchTab(Settings.TabSettings.WhereCraftItemTab, ct);
-        }
-
-        public async SyncTask<bool> SwitchToCurrencyTabAsync(CancellationToken ct = default)
-        {
-            if (!IsVisible)
-            {
-                return false;
-            }
-            return await SwitchTab(Settings.TabSettings.CurrencyTab, ct);
-        }
-
-        public async SyncTask<bool> SwitchToDeliriumTabAsync(CancellationToken ct = default)
-        {
-            if (!IsVisible)
-            {
-                return false;
-            }
-            return await SwitchTab(Settings.TabSettings.DeliriumTab, ct);
-        }
-
-        public bool TryGetTabType(string tabName, out InventoryTabType type)
-        {
-            type = default;
-            var tab = ServerStashTabs.FirstOrDefault(x => x.Name == tabName);
-            if (tab == null)
-            {
-                return false;
-            }
-            type = tab.TabType;
-            return true;
-        }
-
-        public Entity FindStashInWorld()
-        {
-            return _core.GameController.Entities.FirstOrDefault(x => x.Type == EntityType.Stash);
-        }
-
-        public int GetStashVisibleIndex(string tabName)
-        {
-            if (!AllTabNames.Contains(tabName))
-            {
-                return -1;
-            }
-            return ServerStashTabs.First(x => x.Name == tabName).VisibleIndex;
-        }
-
-        #region ICurrencyPlace implementation
-
-        public async SyncTask<bool> HasCurrencyAsync(string currency)
-        {
-            if (!await SwitchToCurrencyTabAsync())
-            {
-                GlobalLog.Error("Failed to switch to Currency tab.", LogName);
+                GlobalLog.Error($"Currency sub-tab button '{buttonText}' not found.", LogName);
                 return false;
             }
 
-            return await CurrentTab.ContainsItemAsync(currency);
+            return await core.Input.Click(button.GetClientRectCache, ct: ct) && await Wait.Sleep(100, ct);
         }
-
-        public bool HasCurrency(string currency)
-        {
-            return CurrentTab.ContainsItem(currency);
-        }
-
-        public async SyncTask<bool> TakeCurrencyForUseAsync(string currency)
-        {
-            if (currency.Contains("Delirium Orb"))
-            {
-                if (!await SwitchToDeliriumTabAsync())
-                {
-                    GlobalLog.Error("Can't switch to delirium tab.", LogName);
-                    return false;
-                }
-            }
-            else if (!await SwitchToCurrencyTabAsync())
-            {
-                GlobalLog.Error("Can't switch to currency tab.", LogName);
-                return false;
-            }
-
-            var currencyItems = CurrentTab.VisibleItems
-                .Where(x => x.BaseName.Contains(currency, StringComparison.OrdinalIgnoreCase))
-                .ToList();
-
-            if (currencyItems.Count == 0)
-            {
-                if (CurrentTab.TabType == InventoryType.CurrencyStash)
-                {
-                    if (!await CurrentTab.SwitchCurrencyTab())
-                    {
-                        GlobalLog.Error("Can't switch Currency tab.", LogName);
-                        return false;
-                    }
-
-                    currencyItems = CurrentTab.VisibleItems
-                        .Where(x => x.BaseName.Contains(currency, StringComparison.OrdinalIgnoreCase))
-                        .ToList();
-                    if (currencyItems.Count == 0)
-                    {
-                        GlobalLog.Error($"No {currency} found in player inventory.", LogName);
-                        return false;
-                    }
-                }
-                else
-                {
-                    GlobalLog.Error($"No {currency} found in player inventory.", LogName);
-                    return false;
-                }
-            }
-
-            var item = currencyItems.First();
-            if (item is null)
-            {
-                GlobalLog.Error($"No {currency} found in player inventory.", LogName);
-                return false;
-            }
-
-            if (!await item.MoveAndTakeForUse())
-            {
-                GlobalLog.Error($"Failed to move {currency} for use.", LogName);
-                return false;
-            }
-
-            return true;
-        }
-
-        #endregion
-
-        #region ICraftingPlace impl
-
-        public bool SupportChainCraft { get; } = true;
-
-        public async SyncTask<GetItemsResult> GetItemsAsync()
-        {
-            if (!await SwitchToCraftTabAsync())
-            {
-                return new GetItemsResult(false, []);
-            }
-            if (CurrentTab.VisibleItems is null)
-            {
-                return new GetItemsResult(false, []);
-            }
-
-            return new GetItemsResult(true,
-                CurrentTab.GetItems().ToList());
-        }
-
-        public async SyncTask<bool> PrepareCraftingPlace()
-        {
-            return await SwitchToCraftTabAsync();
-        }
-
-        public bool CanCraft()
-        {
-            return IsVisible;
-        }
-
-        #endregion
     }
 }

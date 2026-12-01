@@ -1,15 +1,12 @@
-﻿using ExileCore;
-using ExileCore.Shared;
-using ImGuiNET;
-using RegexCrafter.Crafting;
-using RegexCrafter.Enums;
-using RegexCrafter.Helpers;
-using RegexCrafter.Interface;
-using RegexCrafter.Places;
-using System;
-using System.Collections.Generic;
+﻿using System;
 using System.Linq;
 using System.Threading;
+using ExileCore;
+using ExileCore.Shared;
+using RegexCrafter.Core;
+using RegexCrafter.Crafting;
+using RegexCrafter.Game;
+using RegexCrafter.Places;
 using Vector2 = System.Numerics.Vector2;
 
 namespace RegexCrafter
@@ -17,212 +14,176 @@ namespace RegexCrafter
     public class RegexCrafter : BaseSettingsPlugin<Settings>
     {
         private const string LogName = "RegexCrafter";
-        private readonly List<ICrafting> _craftList = [];
 
-        private readonly string[] _craftPlaces =
-            Enum.GetValues(typeof(CraftPlaceType)).Cast<CraftPlaceType>().Select(x => x.GetDescription()).ToArray();
+        private static readonly string[] CraftPlaceNames =
+            Enum.GetValues<CraftPlaceType>().Select(x => x.GetDescription()).ToArray();
 
-        private readonly string[] _currencyPlace = Enum.GetValues<CurrencyPlaceType>().Select(x => x.GetDescription()).ToArray();
+        private static readonly string[] CurrencyPlaceNames =
+            Enum.GetValues<CurrencyPlaceType>().Select(x => x.GetDescription()).ToArray();
 
-        private int _craftPlaceIdx;
-        private int _currencyPlaceIdx;
-        private int _currentCraftIndex;
-        private SyncTask<bool> _currentOperation;
+        private CancellationTokenSource _cts;
+        private SyncTask<bool> _operation;
         private bool _startKeyWasDown;
-        public CancellationTokenSource Cts;
-        public Stash Stash { get; set; }
-        public Scripts Scripts { get; set; }
-        public Wait Wait { get; set; }
+        private RecipeEditor _editor;
+        private Crafter _crafter;
+
+        public Wait Wait { get; private set; }
         public InputSimulator Input { get; private set; }
-        public PlayerInventory PlayerInventory { get; set; }
-        public MousePosition MousePositionCrafting { get; private set; }
+        public ItemReader ItemReader { get; private set; }
+        public Stash Stash { get; private set; }
+        public PlayerInventory PlayerInventory { get; private set; }
+        private MousePosition MousePosition { get; set; }
 
-        public ICurrencyPlace CurrencyPlace
-        {
-            get => Settings.CurrencyPlace switch
-            {
-                CurrencyPlaceType.Inventory => PlayerInventory,
-                CurrencyPlaceType.Stash => Stash,
-                _ => throw new ArgumentException("Invalid currency place in settings")
-            };
-        }
+        public ICurrencyPlace CurrencyPlace => Settings.CurrencyPlace == CurrencyPlaceType.Stash ? Stash : PlayerInventory;
 
-        public ICraftingPlace CraftingPlace
+        public ICraftingPlace CraftingPlace => Settings.CraftPlace switch
         {
-            get => Settings.CraftPlace switch
-            {
-                CraftPlaceType.Inventory => PlayerInventory,
-                CraftPlaceType.Stash => Stash,
-                CraftPlaceType.MousePosition => MousePositionCrafting,
-                _ => throw new ArgumentException("Invalid currency place in settings")
-            };
-        }
+            CraftPlaceType.Stash => Stash,
+            CraftPlaceType.MousePosition => MousePosition,
+            _ => PlayerInventory
+        };
 
         public override bool Initialise()
         {
             Name = "RegexCrafter";
-
             GlobalLog.Init(this);
+            RegexFinder.Log = msg => GlobalLog.Debug(msg, "RegexFinder");
+
             Wait = new Wait(GameController);
+            Input = new InputSimulator(this);
+            ItemReader = new ItemReader(this);
             Stash = new Stash(this);
             PlayerInventory = new PlayerInventory(this);
-            MousePositionCrafting = new MousePosition(this);
-            Scripts = new Scripts(this);
-            Input = new InputSimulator(this);
-            ElementHelper.Init(GameController.Game.IngameState.IngameUi.Cursor, Input, Wait);
-            _craftPlaceIdx = (int)Settings.CraftPlace;
-            _currencyPlaceIdx = (int)Settings.CurrencyPlace;
-            _craftList.AddRange([new DefaultCraft(this), new Map(this), new CustomCraft(this)]);
-            LogMessage("[RegexCrafter] END override initialize");
+            MousePosition = new MousePosition(this);
+            _crafter = new Crafter(this);
+
+            var store = new RecipeStore(ConfigDirectory, msg => GlobalLog.Error(msg, LogName));
+            store.Load();
+            _editor = new RecipeEditor(store);
             return base.Initialise();
         }
 
         public override void OnClose()
         {
-            foreach (var craft in _craftList)
-            {
-                craft.OnClose();
-            }
-
-            try
-            {
-                Clipboard.Instance?.Dispose();
-            }
-            catch
-            {
-            }
+            CancelCraft();
         }
 
         public override void DrawSettings()
         {
             base.DrawSettings();
-
             ImGui.Dummy(new Vector2(0, 10));
-            var currCraftingPlace = (int)Settings.CraftPlace;
-            var craftingPlaceNames = Enum.GetNames(typeof(CraftPlaceType));
-            if (ImGui.Combo("Craft Item Place", ref currCraftingPlace, craftingPlaceNames,
-                    craftingPlaceNames.Length))
+
+            var craftPlace = (int)Settings.CraftPlace;
+            if (ImGui.Combo("Craft item place", ref craftPlace, CraftPlaceNames, CraftPlaceNames.Length))
             {
-                Settings.CraftPlace = (CraftPlaceType)currCraftingPlace;
+                Settings.CraftPlace = (CraftPlaceType)craftPlace;
             }
 
-            if (ImGui.Combo("Currency place", ref _currencyPlaceIdx, _currencyPlace, _currencyPlace.Length))
+            var currencyPlace = (int)Settings.CurrencyPlace;
+            if (ImGui.Combo("Currency place", ref currencyPlace, CurrencyPlaceNames, CurrencyPlaceNames.Length))
             {
-                Settings.CurrencyPlace = (CurrencyPlaceType)_currencyPlaceIdx;
+                Settings.CurrencyPlace = (CurrencyPlaceType)currencyPlace;
             }
 
-            ImGui.Dummy(new Vector2(0, 10));
-            if (ImGui.CollapsingHeader("Tab settings", ImGuiTreeNodeFlags.None))
+            if (ImGui.CollapsingHeader("Stash tabs"))
             {
-                var tabs = Stash.AllTabNames;
-                foreach (var prop in Settings.TabSettings.GetType().GetProperties())
-                {
-                    ImGui.Spacing();
-                    var name = prop.Name;
-
-                    var idx = tabs.IndexOf(prop.GetValue(Settings.TabSettings)?.ToString());
-                    if (ImGui.Combo(name, ref idx, tabs.ToArray(), tabs.Length))
-                    {
-                        prop.SetValue(Settings.TabSettings, tabs[idx]);
-                    }
-                }
-
-                ImGui.Dummy(new Vector2(0, 10));
-                ImGui.Separator();
-                ImGui.Dummy(new Vector2(0, 10));
+                DrawTabCombo("Currency tab", () => Settings.TabSettings.CurrencyTab, v => Settings.TabSettings.CurrencyTab = v);
+                DrawTabCombo("Delirium tab", () => Settings.TabSettings.DeliriumTab, v => Settings.TabSettings.DeliriumTab = v);
+                DrawTabCombo("Craft items tab", () => Settings.TabSettings.WhereCraftItemTab, v => Settings.TabSettings.WhereCraftItemTab = v);
             }
-
-            ImGui.Dummy(new Vector2(0, 10));
-            if (_craftList.Count == 0)
-            {
-                ImGui.Text("No craft methods available.");
-                return;
-            }
-
-            if (_craftList.Count != 0)
-            {
-                _ = ImGui.Combo("Craft Method", ref _currentCraftIndex, _craftList.Select(x => x.Name).ToArray(), _craftList.Count);
-            }
-
 
             ImGui.Dummy(new Vector2(0, 10));
             ImGui.Separator();
             ImGui.Dummy(new Vector2(0, 10));
-            _craftList[_currentCraftIndex].DrawSettings();
+            _editor.Draw();
+        }
+
+        private void DrawTabCombo(string label, Func<string> get, Action<string> set)
+        {
+            var tabs = Stash.AllTabNames;
+            var idx = Array.IndexOf(tabs, get());
+            if (ImGui.Combo(label, ref idx, tabs, tabs.Length))
+            {
+                set(tabs[idx]);
+            }
         }
 
         public override void Render()
         {
-            if (_craftList.Count != 0)
+            if (Stash.IsVisible || PlayerInventory.IsVisible)
             {
-                _craftList[_currentCraftIndex].Render();
+                _crafter.Render();
+            }
+            else
+            {
+                _crafter.Clear();
             }
 
-            if (_currentOperation != null)
+            if (_operation != null)
             {
-                try
-                {
-                    _ = TaskUtils.RunOrRestart(ref _currentOperation, () => null);
-                }
-                catch (OperationCanceledException)
-                {
-                    CancelCraft();
-                }
-                catch (Exception e)
-                {
-                    GlobalLog.Error($"Craft crashed: {e.Message}", LogName);
-                    CancelCraft();
-                }
-
-                if (_currentOperation == null)
-                {
-                    Cts = null;
-                }
+                StepCraft();
             }
 
-            if (Cts is { Token.IsCancellationRequested: false } &&
-                ((!Stash.IsVisible && !PlayerInventory.IsVisible) ||
-                 ExileCore.Input.IsKeyDown(Settings.StopCraftHotKey.Value.Key)))
-            {
-                CancelCraft();
-            }
-
-            // Start on key press, not while the key is held, so a long press doesn't restart the craft.
             var startDown = ExileCore.Input.IsKeyDown(Settings.StartCraftHotKey.Value.Key);
-            if (startDown && !_startKeyWasDown && _currentOperation == null && _craftList.Count != 0)
+            if (startDown && !_startKeyWasDown && _operation == null)
             {
-                Cts = new CancellationTokenSource();
-                try
-                {
-                    _currentOperation = _craftList[_currentCraftIndex].Start(Cts.Token);
-                }
-                catch (Exception e)
-                {
-                    GlobalLog.Error(e.Message, LogName);
-                    CancelCraft();
-                }
+                StartCraft();
             }
 
             _startKeyWasDown = startDown;
         }
 
-        private void CancelCraft()
+        private void StartCraft()
         {
-            GlobalLog.Debug("Craft is canceled.", LogName);
-            Cts?.Cancel();
-            // The aborted task never reaches its finally block, so clean up here.
-            Input.ReleaseAll();
+            var recipe = Presets.Build(_editor.Current);
+            if (!recipe.Validate(out var error))
+            {
+                GlobalLog.Error(error, LogName);
+                return;
+            }
+
+            _cts = new CancellationTokenSource();
+            _operation = _crafter.Run(recipe, _cts.Token);
+        }
+
+        private void StepCraft()
+        {
+            if ((!Stash.IsVisible && !PlayerInventory.IsVisible) ||
+                ExileCore.Input.IsKeyDown(Settings.StopCraftHotKey.Value.Key))
+            {
+                CancelCraft();
+                return;
+            }
+
             try
             {
-                Clipboard.Instance?.Dispose();
+                TaskUtils.RunOrRestart(ref _operation, () => null);
+                if (_operation == null)
+                {
+                    _cts?.Dispose();
+                    _cts = null;
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                CancelCraft();
             }
             catch (Exception e)
             {
-                GlobalLog.Error(e.Message, LogName);
+                GlobalLog.Error($"Craft crashed: {e.Message}", LogName);
+                CancelCraft();
             }
+        }
 
-            Cts = null;
-            _currentOperation = null;
+        private void CancelCraft()
+        {
+            _cts?.Cancel();
+            _cts?.Dispose();
+            _cts = null;
+            _operation = null;
+            // An abandoned task never reaches its finally block, so clean up here.
+            Input?.ReleaseAll();
+            Clipboard.Instance.Dispose();
         }
     }
 }

@@ -8,7 +8,7 @@ using SharpDX;
 using GameInput = ExileCore.Input;
 using Vector2 = System.Numerics.Vector2;
 
-namespace RegexCrafter.Helpers
+namespace RegexCrafter.Game
 {
     /// <summary>
     /// Simple input with random delays and smooth mouse movement.
